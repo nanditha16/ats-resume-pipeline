@@ -126,7 +126,7 @@ def run_setup():
     print()
     print("  Choose your API provider:")
     print("    1. Google Vertex AI (Gemini 2.5 Flash) — ~$0.001/JD, uses gcloud auth")
-    print("    2. Anthropic Claude (claude-sonnet-4-5)  — ~$0.03/JD, requires API key")
+    print("    2. Anthropic Claude (claude-sonnet-5-5)  — ~$0.03/JD, requires API key")
     print("    3. Both")
     print()
 

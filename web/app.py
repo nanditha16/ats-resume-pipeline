@@ -696,7 +696,7 @@ def api_tier():
         data["provider_label"] = f"Google Vertex AI ({gcp_project})"
     elif claude_key.exists() or os.environ.get("ANTHROPIC_API_KEY"):
         data["provider"]       = "claude"
-        data["provider_label"] = "Anthropic Claude (claude-sonnet-4-5)"
+        data["provider_label"] = "Anthropic Claude (claude-sonnet-5-5)"
     else:
         data["provider"]       = None
         data["provider_label"] = None

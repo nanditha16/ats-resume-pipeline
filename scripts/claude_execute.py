@@ -55,7 +55,7 @@ ROOT = Path(__file__).parent.parent.resolve()
 PROMPTS = ROOT / "prompts"
 
 # ── Gemini API ────────────────────────────────────────────────────────────────
-CLAUDE_MODEL = "claude-sonnet-4-5"
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
 
 # ── Stage definitions ─────────────────────────────────────────────────────────
@@ -80,7 +80,8 @@ STAGES = {
         "label": "Stage 4 — Evidence gap analysis",
         # Phase A lists a row per JD requirement (JD1 had 21) and Phase B, True Gaps and Flags follow it. At 8192 the
         # response was cut off mid-sentence in "True Gaps" and the Flags list never arrived.
-        "max_tokens": 16000,
+        "max_tokens": 24000,
+        "effort": "medium",   # adaptive thinking level; max_tokens is the hard cap
         "trust": "authoritative",
         "policy": "manual_only (overridden — Gemini Flash, not 8B local model)",
     },
@@ -161,7 +162,8 @@ def load_api_key() -> str:
 LAST_CALL: dict = {}   # real usage and stop_reason of the most recent successful call
 
 
-def call_claude(api_key: str, prompt_text: str, stage_label: str, max_tokens: int = 8192) -> str:
+def call_claude(api_key: str, prompt_text: str, stage_label: str, max_tokens: int = 8192,
+                effort: str = "") -> str:
     """
     Send prompt to Claude Sonnet via Anthropic API, return response text.
     Same model as Claude.ai — identical output quality.
@@ -174,6 +176,12 @@ def call_claude(api_key: str, prompt_text: str, stage_label: str, max_tokens: in
         "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": prompt_text}],
     }
+    # This model rejects thinking.type=enabled/budget_tokens. Thinking is adaptive and steered by effort.
+    # Only stages that set an effort get it; others send no thinking field (the behaviour Stage 2 ran with).
+    # max_tokens stays the hard ceiling on thinking plus answer.
+    if effort:
+        payload["thinking"] = {"type": "adaptive"}
+        payload["output_config"] = {"effort": effort}
 
     data = json.dumps(payload).encode("utf-8")
 
@@ -197,7 +205,10 @@ def call_claude(api_key: str, prompt_text: str, stage_label: str, max_tokens: in
             text = "".join(b.get("text", "") for b in content_blocks if b.get("type") == "text")
 
             if not text.strip():
-                raise ValueError("Empty response text")
+                kinds = [b.get("type") for b in content_blocks]
+                raise ValueError(f"Empty response text | stop_reason={result.get('stop_reason')} | "
+                                 f"blocks={kinds} | usage={result.get('usage')} | "
+                                 f"stop_details={result.get('stop_details')}")
 
             # Log token usage for cost awareness
             usage = result.get("usage", {})
@@ -366,7 +377,8 @@ def run_stage(
     except (OSError, ValueError):
         pass
     try:
-        response_text = call_claude(api_key, prompt_text, stage["label"], max_tokens)
+        response_text = call_claude(api_key, prompt_text, stage["label"], max_tokens,
+                                    stage.get("effort", ""))
     except Exception as e:
         err(f"  {jd_name} Stage {stage_key} failed: {e}")
         return False
@@ -568,8 +580,9 @@ Setup:
                 prep_dir = resolve_prep_dir(jd_name)
                 s2_resp = prep_dir / "resp" / STAGES["2"]["response_name"]
                 if s2_resp.exists():
-                    verdict_m = re.search(r"\*\*Shortlist:\*\*\s*(YES|NO|MAYBE)", s2_resp.read_text(errors="replace"), re.IGNORECASE)
-                    if verdict_m and verdict_m.group(1).upper() == "NO":
+                    import ats_parse  # same parser the UI banner uses
+                    verdict = ats_parse.extract_shortlist(s2_resp.read_text(encoding="utf-8", errors="replace"))
+                    if verdict == "NO":
                         warn(f"  {jd_name} Stage {stage_key}: SKIPPED — Stage 2 verdict is NO "
                              f"(cost gate; re-run with --ignore-gate to force this stage anyway)")
                         gated = True
