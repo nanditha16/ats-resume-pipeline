@@ -70,6 +70,8 @@ STAGES = {
     "3": {
         "prompt_names": ["3_ats_recommend_prompt.txt", "ats_recommend_prompt.txt"],
         "response_name": "ats_recommend_prompt_response.txt",
+        "max_tokens": 16000,   # 8192 truncated 4 of 14 JDs once thinking tokens counted against it
+        "effort": "low",       # adaptive thinking level; max_tokens is the hard cap
         "label": "Stage 3 — Paraphrase recommendations",
         "trust": "authoritative",
         "policy": "manual_only (overridden — Gemini Flash, not 8B local model)",
@@ -332,6 +334,28 @@ def log_run(jd_name: str, stage_key: str, stage_label: str, cost: float,
 
 
 # ── Execute one JD + stage ────────────────────────────────────────────────────
+GAP_MARKER = "# Current Resume Variant Chunks"
+
+
+def inject_gap_context(prompt_text: str, prep_dir: Path) -> tuple[str, str]:
+    """Stage 4 prompts are built at prep time, before Stage 2/3 responses exist, so they carry no gap list.
+    Add this JD's own Stage 3 (else Stage 2) response, from prompts/JDn_PREP/resp/, in the position
+    ats_evidence_gap.sh gives $GAP_CONTEXT. Returns (prompt, source label); label is '' if nothing was added."""
+    if "Gap Output" in prompt_text or "Stage 2 ATS Output" in prompt_text or GAP_MARKER not in prompt_text:
+        return prompt_text, ""
+    for key, title in (("3", "## Stage 3 Gap Output (from ats_recommend, use this as the primary gap list)"),
+                       ("2", "## Stage 2 ATS Output (Stage 3 not found, using Stage 2 gaps instead)")):
+        f = prep_dir / "resp" / STAGES[key]["response_name"]
+        if f.exists():
+            lines = [l for l in f.read_text(encoding="utf-8", errors="replace").splitlines()
+                     if not l.lstrip().startswith("<!--")]
+            body = "\n".join(lines[:200]).strip()
+            if body:
+                block = f"{title}\n\n{body}\n\n---\n\n"
+                return prompt_text.replace(GAP_MARKER, block + GAP_MARKER, 1), f"Stage {key} response"
+    return prompt_text, ""
+
+
 def run_stage(
     jd_name: str,
     stage_key: str,
@@ -358,6 +382,12 @@ def run_stage(
 
     # Estimate token count (rough: 1 token ≈ 4 chars)
     prompt_text = prompt_file.read_text(encoding="utf-8", errors="replace")
+    if stage_key == "4":
+        prompt_text, gap_src = inject_gap_context(prompt_text, prep_dir)
+        if gap_src:
+            info(f"    Gap list: added this JD's {gap_src} to the Stage 4 prompt")
+        else:
+            warn("    Gap list: none found for this JD, the model will derive gaps itself")
     est_tokens = len(prompt_text) // 4
     info(f"  {jd_name} {stage['label']}")
     info(f"    Prompt: {prompt_file.name} (~{est_tokens:,} tokens)")
